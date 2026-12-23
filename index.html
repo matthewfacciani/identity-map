@@ -36,10 +36,7 @@ body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg);
   .meters { grid-template-columns: 1fr; }
   .score-card { grid-template-columns: auto 1fr; gap: 14px; padding: 16px; }
   .score-big { font-size: 42px; }
-  .map-hint-mobile { display: flex !important; }
-  .canvas-alt-panel { display: block !important; }
-  .canvas-wrap { display: none; }
-  .map-legend { display: none; }
+  .map-legend { gap: 10px 14px; }
 }
 .ws-eyebrow { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-light); margin-bottom: 10px; }
 .ws-title { font-family: Georgia, serif; font-size: 34px; line-height: 1.15; color: var(--ink); margin-bottom: 10px; }
@@ -278,11 +275,11 @@ canvas#mapCanvas { display: block; width: 100%; }
 <!-- PANEL 4 -->
 <div class="panel" id="panel4">
   <div class="section-title">Your Identity Map</div>
-  <p class="section-body">Drag the circles to show how much your identities overlap in real life. The more two identities share communities, values, and information sources, the more you should overlap them.</p>
+  <p class="section-body" id="map-intro">Drag the circles to show how much your identities overlap in real life. The more two identities share communities, values, and information sources, the more you should overlap them.</p>
 
-  <div class="map-hint-mobile">
-    <span style="font-size:18px">👆</span>
-    <span>Use the <strong>overlap ratings below</strong> to set how much your identities overlap in real life.</span>
+  <div class="map-hint-mobile" id="map-hint-mobile">
+    <span style="font-size:18px">👇</span>
+    <span>Rate each identity <strong>below the map</strong>. The circles move as you rate: <strong>Lots of overlap</strong> pulls an identity into the middle with the others, and <strong>Separate</strong> moves it out on its own.</span>
   </div>
 
   <div class="canvas-wrap"><canvas id="mapCanvas" height="520"></canvas></div>
@@ -300,7 +297,7 @@ canvas#mapCanvas { display: block; width: 100%; }
       <div>
         <div class="meter-name">Total Overlap</div>
         <div class="meter-bg"><div class="meter-fill" id="id-overlap-fill" style="width:0%"></div></div>
-        <div class="meter-val" id="id-overlap-lbl">Drag circles or rate below</div>
+        <div class="meter-val" id="id-overlap-lbl">Drag circles or rate above</div>
       </div>
       <div>
         <div class="meter-name">Feed Amplification</div>
@@ -667,6 +664,7 @@ function setMobileOverlap(label, level, btn) {
   btn.closest('.canvas-overlap-btns').querySelectorAll('.cob').forEach(b => b.classList.remove('sel'));
   btn.classList.add('sel');
   updateMobileMeters();
+  retargetRatingsLayout();
 }
 
 function updateMobileMeters() {
@@ -704,44 +702,86 @@ function computeFeedConc() {
   document.getElementById('feed-conc-lbl').textContent = total>0 ? `+${feedBonus}pts · "${Object.entries(tally).sort((a,b)=>b[1]-a[1])[0][0]}" most amplified` : 'Connect platforms to see impact';
 }
 
+// Two ways to set overlap on step 4:
+// - Drag mode (desktop): drag circles on the map yourself.
+// - Ratings mode (phones and small touch screens): rate each identity with buttons,
+//   and the circles on the map glide into place to match the ratings.
+// Both modes show the map; only how you move the circles differs.
+let mapMode = null, canvasEventsReady = false;
+
+function sizeCanvas(canvas) {
+  canvasW = Math.round(canvas.parentElement.getBoundingClientRect().width || canvas.offsetWidth || 660);
+  canvasH = isMobile() ? Math.round(Math.min(520, Math.max(340, canvasW * 1.08))) : 520;
+  canvas.width = canvasW; canvas.height = canvasH;
+}
+
 function buildMap() {
   const activePlatforms = PLATFORMS.filter(p => selectedPlatforms.includes(p.id));
-  platformNodes = activePlatforms.map(p => ({ id: p.id, name: p.name, icon: p.icon, x: 0, y: 0, r: 22 }));
+  const ratings = isMobile();
+  mapMode = ratings ? 'ratings' : 'drag';
 
-  if (isMobile()) {
-    document.getElementById('canvas-alt-panel').style.display = 'block';
-    document.querySelector('.canvas-wrap').style.display = 'none';
-    document.getElementById('map-legend').style.display = 'none';
-    buildMobileAltPanel(); updateMobileMeters(); computeFeedConc();
-    return;
-  }
-
-  document.getElementById('canvas-alt-panel').style.display = 'none';
+  document.getElementById('canvas-alt-panel').style.display = ratings ? 'block' : 'none';
+  document.getElementById('map-hint-mobile').style.display = ratings ? 'flex' : 'none';
   document.querySelector('.canvas-wrap').style.display = 'block';
   document.getElementById('map-legend').style.display = 'flex';
+  document.getElementById('map-intro').textContent = ratings
+    ? 'Show how much your identities overlap in real life. The more two identities share communities, values, and information sources, the more they overlap.'
+    : 'Drag the circles to show how much your identities overlap in real life. The more two identities share communities, values, and information sources, the more you should overlap them.';
+  document.getElementById('id-overlap-lbl').textContent = ratings ? 'Rate your identities below the map' : 'Drag circles to see overlap';
 
   const canvas = document.getElementById('mapCanvas');
-  canvasW = canvas.getBoundingClientRect().width || canvas.offsetWidth || 660;
-  canvas.width = canvasW; canvas.height = canvasH; canvas.style.cursor = 'default';
-  const cx = canvasW/2, cy = canvasH/2, n = selectedIdentities.length;
-  const idSpread = Math.min(canvasW, canvasH) * 0.20;
-  const importanceRadius = { low: 22, medium: 38, high: 54 };
-  identityNodes = selectedIdentities.map((id, i) => ({
-    label: id.label, color: id.color,
-    x: cx + idSpread * Math.cos((2*Math.PI*i/n) - Math.PI/2),
-    y: cy + idSpread * Math.sin((2*Math.PI*i/n) - Math.PI/2),
-    r: importanceRadius[identityImportance[id.label] || 'medium']
-  }));
-  const m = activePlatforms.length, platSpread = Math.min(canvasW*0.43, canvasH*0.43);
-  platformNodes = activePlatforms.map((p, i) => ({
-    id: p.id, name: p.name, icon: p.icon,
-    x: cx + platSpread * Math.cos((2*Math.PI*i/m) - Math.PI/2),
-    y: cy + platSpread * Math.sin((2*Math.PI*i/m) - Math.PI/2), r: 22
-  }));
+  canvas.style.cursor = 'default';
+  canvas.style.touchAction = ratings ? 'pan-y' : 'none';
+  sizeCanvas(canvas);
+
+  if (ratings) {
+    buildMobileAltPanel();
+    const { nodes, plats } = layoutForExport(canvasW, canvasH);
+    identityNodes = nodes.map(n => ({ ...n, tx: n.x, ty: n.y }));
+    platformNodes = plats;
+    updateMobileMeters(); computeFeedConc();
+  } else {
+    const cx = canvasW/2, cy = canvasH/2, n = selectedIdentities.length;
+    const idSpread = Math.min(canvasW, canvasH) * 0.20;
+    const importanceRadius = { low: 22, medium: 38, high: 54 };
+    identityNodes = selectedIdentities.map((id, i) => ({
+      label: id.label, color: id.color,
+      x: cx + idSpread * Math.cos((2*Math.PI*i/n) - Math.PI/2),
+      y: cy + idSpread * Math.sin((2*Math.PI*i/n) - Math.PI/2),
+      r: importanceRadius[identityImportance[id.label] || 'medium']
+    }));
+    const m = activePlatforms.length, platSpread = Math.min(canvasW*0.43, canvasH*0.43);
+    platformNodes = activePlatforms.map((p, i) => ({
+      id: p.id, name: p.name, icon: p.icon,
+      x: cx + platSpread * Math.cos((2*Math.PI*i/m) - Math.PI/2),
+      y: cy + platSpread * Math.sin((2*Math.PI*i/m) - Math.PI/2), r: 22
+    }));
+  }
   buildMapLegend(); setupCanvasEvents(canvas);
   cancelAnimationFrame(animFrame);
   animFrame = requestAnimationFrame(function loop() { drawFrame(canvas); animFrame = requestAnimationFrame(loop); });
 }
+
+// Ratings mode: when a rating changes, give each circle a new target spot.
+// drawFrame then eases the circles toward their targets so they visibly move.
+function retargetRatingsLayout() {
+  if (mapMode !== 'ratings' || !identityNodes.length) return;
+  const { nodes } = layoutForExport(canvasW, canvasH);
+  nodes.forEach(t => { const n = identityNodes.find(x => x.label === t.label); if (n) { n.tx = t.x; n.ty = t.y; n.r = t.r; } });
+}
+
+// Rebuild the map if the screen is resized or rotated in a way that changes the mode,
+// or changes the size of the ratings map. Dragged layouts on desktop are left alone.
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!document.getElementById('panel4').classList.contains('active')) return;
+    const wantMode = isMobile() ? 'ratings' : 'drag';
+    const w = Math.round(document.querySelector('.canvas-wrap').getBoundingClientRect().width);
+    if (wantMode !== mapMode || (wantMode === 'ratings' && Math.abs(w - canvasW) > 8)) buildMap();
+  }, 200);
+});
 
 function buildMapLegend() {
   const leg = document.getElementById('map-legend'); leg.innerHTML = '';
@@ -751,9 +791,13 @@ function buildMapLegend() {
 
 function drawFrame(canvas) {
   const ctx = canvas.getContext('2d');
+  if (mapMode === 'ratings') {
+    // Glide each circle a step closer to where its rating puts it.
+    identityNodes.forEach(n => { if (n.tx != null) { n.x += (n.tx - n.x) * 0.12; n.y += (n.ty - n.y) * 0.12; } });
+  }
   ctx.clearRect(0, 0, canvasW, canvasH);
   paintMap(ctx, identityNodes, platformNodes);
-  updateMeters();
+  if (mapMode === 'drag') updateMeters();
 }
 
 // Reusable map renderer: feed arrows, overlap glows, identity circles, and
@@ -800,28 +844,48 @@ function drawWrapped(ctx,text,x,y,maxW,lineH) {
   ctx.fillText(words.slice(0,mid).join(' '),x,y-lineH/2); ctx.fillText(words.slice(mid).join(' '),x,y+lineH/2);
 }
 
-// Build identity + platform node positions for the export when there's no live
-// desktop layout to reuse (i.e. on mobile). Circles sit on a ring; how far each
-// identity sits from the center reflects its self-reported overlap, so the
-// picture roughly mirrors the user's answers.
+// Ratings-mode layout, used for the live map on phones and for the saved image.
+// Where each circle sits reflects its overlap rating:
+//   Lots of overlap -> close to the center, overlapping the other "lots" circles
+//   Some overlap    -> a middle ring, partly touching the center group
+//   Separate        -> an outer ring, clear of the others
+// Circle size still reflects importance. Everything scales to the canvas size.
 function layoutForExport(W, H) {
   const cx=W/2, cy=H/2, n=selectedIdentities.length;
-  const idSpread=Math.min(W,H)*0.20;
-  const importanceRadius={ low:22, medium:38, high:54 };
-  const overlapPull={ low:1.2, medium:0.95, high:0.62 };
+  const active=PLATFORMS.filter(p=>selectedPlatforms.includes(p.id));
+  const s=Math.max(0.62, Math.min(1, Math.min(W,H)/450));
+  const importanceRadius={ low:22*s, medium:38*s, high:54*s };
+  const platR=Math.round(22*Math.max(0.8,s));
+  // Leave room at the edges for platform squares when there are any.
+  const edge=active.length ? platR*2+10 : 8;
+  const rx=W/2-edge, ry=H/2-edge;
+  // Max distance from the center for each rating, as a share of the free space.
+  const ringFrac={ high:0.22, medium:0.45, low:0.80 };
+  // How tightly neighbors on the same ring should overlap (smaller = more overlap).
+  // "Lots" circles stack heavily; "Some" circles just overlap their neighbors.
+  const ringPack={ high:0.35, medium:0.82 };
+  const avgR=n ? selectedIdentities.reduce((t,id)=>t+importanceRadius[identityImportance[id.label]||'medium'],0)/n : 30;
+  const sinStep=n>1 ? Math.sin(Math.PI/n) : 1;
   const nodes=selectedIdentities.map((id,i)=>{
     const ov=mobileOverlap[id.label] || 'medium';
-    const dist=idSpread*(overlapPull[ov] ?? 0.95);
-    return { label:id.label, color:id.color,
-      x: cx + dist*Math.cos((2*Math.PI*i/n)-Math.PI/2),
-      y: cy + dist*Math.sin((2*Math.PI*i/n)-Math.PI/2),
-      r: importanceRadius[identityImportance[id.label] || 'medium'] };
+    const r=importanceRadius[identityImportance[id.label] || 'medium'];
+    const f=ringFrac[ov] ?? 0.45;
+    const ang=(2*Math.PI*i/n)-Math.PI/2;
+    // Keep each circle fully inside the space left after the platform border.
+    let dx=Math.max(0, (rx-r)*f), dy=Math.max(0, (ry-r)*f);
+    if (ringPack[ov]) { const want=ringPack[ov]*avgR/sinStep; const k=Math.min(1, want/Math.max(1,Math.min(dx,dy))); dx*=k; dy*=k; }
+    return { label:id.label, color:id.color, x: cx + dx*Math.cos(ang), y: cy + dy*Math.sin(ang), r };
   });
-  const active=PLATFORMS.filter(p=>selectedPlatforms.includes(p.id));
-  const m=active.length, platSpread=Math.min(W*0.43,H*0.43);
-  const plats=active.map((p,i)=>({ id:p.id, name:p.name, icon:p.icon,
-    x: cx + platSpread*Math.cos((2*Math.PI*i/m)-Math.PI/2),
-    y: cy + platSpread*Math.sin((2*Math.PI*i/m)-Math.PI/2), r:22 }));
+  // Platforms sit around the outside edge of the map.
+  const m=active.length;
+  const prx=W/2-platR-6, pry=H/2-platR-6;
+  const plats=active.map((p,i)=>{
+    const ang=(2*Math.PI*i/m)-Math.PI/2+(m>1?Math.PI/m:0);
+    // Push each square out to the canvas border (a rounded-rectangle path) so it doesn't cover circles.
+    const c=Math.cos(ang), sn=Math.sin(ang);
+    const k=Math.min(prx/Math.max(Math.abs(c),1e-6), pry/Math.max(Math.abs(sn),1e-6));
+    return { id:p.id, name:p.name, icon:p.icon, x: cx + k*c, y: cy + k*sn, r:platR };
+  });
   return { nodes, plats };
 }
 
@@ -834,7 +898,7 @@ function exportMap() {
   const mctx=mc.getContext('2d');
   mctx.fillStyle='#fffdf9'; mctx.fillRect(0,0,MAP_W,MAP_H);
   const live=document.getElementById('mapCanvas');
-  if (!isMobile() && identityNodes.length && live && live.width) {
+  if (mapMode === 'drag' && identityNodes.length && live && live.width) {
     mctx.drawImage(live, 0, 0, MAP_W, MAP_H); // faithful to the user's dragged layout
   } else {
     const { nodes, plats }=layoutForExport(MAP_W, MAP_H);
@@ -906,12 +970,15 @@ function updateMeters() {
 function getPos(canvas,cx,cy) { const r=canvas.getBoundingClientRect(); return {x:(cx-r.left)*(canvas.width/r.width),y:(cy-r.top)*(canvas.height/r.height)}; }
 
 function setupCanvasEvents(canvas) {
-  canvas.addEventListener('mousedown',e=>{const p=getPos(canvas,e.clientX,e.clientY);startDrag(p.x,p.y);});
-  canvas.addEventListener('mousemove',e=>{const p=getPos(canvas,e.clientX,e.clientY);moveDrag(p.x,p.y,canvas);});
+  if (canvasEventsReady) return; // listeners only need to be attached once
+  canvasEventsReady = true;
+  const dragOn = () => mapMode === 'drag';
+  canvas.addEventListener('mousedown',e=>{if(!dragOn())return;const p=getPos(canvas,e.clientX,e.clientY);startDrag(p.x,p.y);});
+  canvas.addEventListener('mousemove',e=>{if(!dragOn())return;const p=getPos(canvas,e.clientX,e.clientY);moveDrag(p.x,p.y,canvas);});
   canvas.addEventListener('mouseup',()=>{dragging=null;canvas.style.cursor='default';});
   canvas.addEventListener('mouseleave',()=>{dragging=null;});
-  canvas.addEventListener('touchstart',e=>{e.preventDefault();const p=getPos(canvas,e.touches[0].clientX,e.touches[0].clientY);startDrag(p.x,p.y);},{passive:false});
-  canvas.addEventListener('touchmove',e=>{e.preventDefault();const p=getPos(canvas,e.touches[0].clientX,e.touches[0].clientY);moveDrag(p.x,p.y,canvas);},{passive:false});
+  canvas.addEventListener('touchstart',e=>{if(!dragOn())return;e.preventDefault();const p=getPos(canvas,e.touches[0].clientX,e.touches[0].clientY);startDrag(p.x,p.y);},{passive:false});
+  canvas.addEventListener('touchmove',e=>{if(!dragOn())return;e.preventDefault();const p=getPos(canvas,e.touches[0].clientX,e.touches[0].clientY);moveDrag(p.x,p.y,canvas);},{passive:false});
   canvas.addEventListener('touchend',()=>{dragging=null;});
 }
 
@@ -939,7 +1006,7 @@ function computeClusters() {
   const parent = Array.from({length: n}, (_, i) => i);
   function find(x) { return parent[x] === x ? x : (parent[x] = find(parent[x])); }
   function union(a, b) { parent[find(a)] = find(b); }
-  if (!isMobile() && identityNodes.length === n) {
+  if (mapMode === 'drag' && identityNodes.length === n) {
     for (let i = 0; i < n; i++) for (let j = i+1; j < n; j++) {
       const a = identityNodes[i], b = identityNodes[j];
       if (Math.max(0, 1 - Math.hypot(a.x-b.x, a.y-b.y) / (a.r+b.r)) > 0.15) union(i, j);
@@ -973,7 +1040,7 @@ function categoryEntanglement(catName) {
   if (inIdx.length === 0 || outIdx.length === 0) return { present: false, count: 0, exact: false, pct: 0, level: 'none' };
 
   let count, exact;
-  if (!isMobile() && identityNodes.length === selectedIdentities.length) {
+  if (mapMode === 'drag' && identityNodes.length === selectedIdentities.length) {
     // Desktop: count the distinct OTHER identities that substantially overlap any
     // identity in this category.
     exact = true;
@@ -1031,8 +1098,14 @@ function buildReflect() {
   cancelAnimationFrame(animFrame);
   const {count: clusterCount, bonus: clusterBonus} = computeClusters();
   const { score, level, color, desc } = computeScore();
+  // The cluster note explains the cluster bonus. It is worded to fit the overall
+  // level so it never reads as a contradiction (e.g. "Mostly Complex" next to a
+  // note that sounds like everything is lumped together).
+  const apartHow = mapMode === 'ratings' ? 'rating one or two of them as Separate' : 'dragging one or two of them fully apart';
   const clusterNote = clusterCount === 1
-    ? 'All your identities form one cluster. More distinct, separate clusters would raise your score.'
+    ? (score >= 50
+        ? `Your identities all link up into one connected group, but most of those links are loose. That's why your map still reads as <strong style="color:var(--ink)">${level.toLowerCase()}</strong>. You could earn a few extra points by ${apartHow}, which would create separate clusters.`
+        : `Your identities all link up into one connected group, and many of them overlap a lot. You could raise your score by ${apartHow}, which would create separate clusters.`)
     : `You have <strong style="color:var(--ink)">${clusterCount} distinct identity clusters</strong>, separate groups of identities that don't overlap much with each other. That variety adds <strong style="color:var(--ink)">${clusterBonus} points</strong> to your score.`;
   // Entanglement callouts: how far a political / worldview lens spreads across
   // the rest of the map. These also factor into the score (see computeScore).
